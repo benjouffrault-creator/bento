@@ -1,0 +1,98 @@
+name: Build and deploy to GitHub Pages
+
+on:
+  push:
+    branches:
+      - ben
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gh-pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        if: hashFiles('package.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build project
+        shell: bash
+        run: |
+          set -e
+
+          if [ -f package.json ]; then
+            if [ -f package-lock.json ]; then
+              npm ci
+            else
+              npm install
+            fi
+            npm run build
+
+            if [ -d dist ]; then
+              printf 'dist\n' > /tmp/site-output
+            elif [ -d build ]; then
+              printf 'build\n' > /tmp/site-output
+            elif [ -d public ]; then
+              printf 'public\n' > /tmp/site-output
+            else
+              echo "No dist, build, or public directory was produced." >&2
+              exit 1
+            fi
+          else
+            mkdir -p output
+            cat > output/index.html <<'EOF'
+          <!doctype html>
+          <html lang="en">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1">
+              <title>bento</title>
+            </head>
+            <body>
+              <pre>bento</pre>
+            </body>
+          </html>
+          EOF
+            printf 'output\n' > /tmp/site-output
+          fi
+
+      - name: Push generated site to gh-pages
+        env:
+          SITE_OUTPUT: ${{ runner.temp }}/site-output
+        shell: bash
+        run: |
+          set -e
+          site_dir="$(cat /tmp/site-output)"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git fetch origin gh-pages:gh-pages || true
+          git switch gh-pages 2>/dev/null || git switch --orphan gh-pages
+          git rm -rf . 2>/dev/null || true
+
+          cp -R "$site_dir"/. .
+          touch .nojekyll
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "gh-pages is already up to date."
+            exit 0
+          fi
+
+          git commit -m "Deploy ${GITHUB_SHA}"
+          git push origin gh-pages --force-with-lease
